@@ -18,7 +18,7 @@
 ================================================== */
 
 const DATA = {
-  version: 9,
+  version: 10,
   brand: "0.38",
   title: "AI 團隊總控台",
 
@@ -42,7 +42,7 @@ const DATA = {
           source: null
         }
       ],
-      note: "每週已使用 26%，額外 Token 約 300 億。負責任務分配、進度追蹤、成果檢查及回報整理。"
+      note: "每週已使用 40%，額外 Token 約 300 億。負責任務分配、進度追蹤、成果檢查及回報整理。"
     },
     {
       id: "gpt",
@@ -2337,7 +2337,7 @@ function normalizeTask(task) {
   };
 }
 
-function mergeMembers(defaults, previous) {
+function mergeMembers(defaults, previous, authoritative = false) {
 
   const oldMembers = Array.isArray(previous)
     ? previous
@@ -2351,14 +2351,19 @@ function mergeMembers(defaults, previous) {
 
     if (!old) return clone(base);
 
-    const member = {
-      ...clone(base),
-      ...old,
-      id: base.id,
-      image: base.image,
-      parentId: base.parentId,
-      primaryQuota: base.primaryQuota
-    };
+    const member = authoritative
+      ? {
+          ...clone(base),
+          paused: Boolean(old.paused)
+        }
+      : {
+          ...clone(base),
+          ...old,
+          id: base.id,
+          image: base.image,
+          parentId: base.parentId,
+          primaryQuota: base.primaryQuota
+        };
 
     const statuses = [
       "active",
@@ -2382,11 +2387,15 @@ function mergeMembers(defaults, previous) {
             )
           : null;
 
-      return normalizeQuota({
-        ...q,
-        ...(previousQuota || {}),
-        id: q.id
-      });
+      return normalizeQuota(
+        authoritative
+          ? { ...q }
+          : {
+              ...q,
+              ...(previousQuota || {}),
+              id: q.id
+            }
+      );
     });
 
     return member;
@@ -2401,21 +2410,49 @@ function migrateData(previous) {
     return fresh;
   }
 
+  const authoritative =
+    previous.version !== DATA.version;
+
   fresh.members = mergeMembers(
     DATA.members,
-    previous.members
+    previous.members,
+    authoritative
   );
 
   fresh.subMembers = mergeMembers(
     DATA.subMembers,
-    previous.subMembers
+    previous.subMembers,
+    authoritative
   );
 
   if (Array.isArray(previous.tasks)) {
-
-    fresh.tasks = previous.tasks
+    const previousTasks = previous.tasks
       .filter(t => t && typeof t === "object")
       .map(normalizeTask);
+
+    if (authoritative) {
+      const publishedIds = new Set(
+        fresh.tasks.map(t => t.id)
+      );
+      fresh.tasks = [
+        ...fresh.tasks.map(normalizeTask),
+        ...previousTasks.filter(
+          t => !publishedIds.has(t.id)
+        )
+      ];
+    } else {
+      fresh.tasks = previousTasks;
+    }
+  }
+
+  if (
+    previous.settings &&
+    typeof previous.settings === "object"
+  ) {
+    fresh.settings = {
+      ...fresh.settings,
+      ...previous.settings
+    };
   }
 
   fresh.version = DATA.version;
